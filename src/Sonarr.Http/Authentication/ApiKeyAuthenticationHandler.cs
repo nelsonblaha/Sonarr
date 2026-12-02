@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
@@ -6,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using NzbDrone.Core.Authentication;
 using NzbDrone.Core.Configuration;
 
 namespace Sonarr.Http.Authentication
@@ -23,7 +25,7 @@ namespace Sonarr.Http.Authentication
 
     public class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAuthenticationOptions>
     {
-        private readonly string _apiKey;
+        private readonly IConfigFileProvider _config;
 
         public ApiKeyAuthenticationHandler(IOptionsMonitor<ApiKeyAuthenticationOptions> options,
             ILoggerFactory logger,
@@ -32,7 +34,7 @@ namespace Sonarr.Http.Authentication
             IConfigFileProvider config)
             : base(options, logger, encoder, clock)
         {
-            _apiKey = config.ApiKey;
+            _config = config;
         }
 
         private string ParseApiKey()
@@ -54,6 +56,15 @@ namespace Sonarr.Http.Authentication
 
         protected override Task<AuthenticateResult> HandleAuthenticateAsync()
         {
+            // Tabs opened before the shared session cutover can still have the old
+            // bootstrap key in memory. Browser requests must revalidate their session.
+            if (_config.AuthenticationMethod == AuthenticationType.BlahaSession &&
+                (Request.Headers.ContainsKey("Origin") || Request.Cookies.ContainsKey("admin_token") ||
+                 Request.Headers.ContainsKey("Referer") || Request.Headers.Keys.Any(k => k.StartsWith("Sec-Fetch-", StringComparison.OrdinalIgnoreCase))))
+            {
+                return Task.FromResult(AuthenticateResult.NoResult());
+            }
+
             var providedApiKey = ParseApiKey();
 
             if (string.IsNullOrWhiteSpace(providedApiKey))
@@ -61,7 +72,7 @@ namespace Sonarr.Http.Authentication
                 return Task.FromResult(AuthenticateResult.NoResult());
             }
 
-            if (_apiKey == providedApiKey)
+            if (_config.ApiKey == providedApiKey)
             {
                 var claims = new List<Claim>
                 {

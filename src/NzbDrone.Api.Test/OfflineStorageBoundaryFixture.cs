@@ -248,6 +248,54 @@ namespace NzbDrone.Api.Test
             }
         }
 
+        [TestCase("GET", true, false)]
+        [TestCase("POST", true, false)]
+        [TestCase("WS", true, false)]
+        [TestCase("GET", true, true)]
+        [TestCase("GET", false, false)]
+        public async Task Legacy_browser_key_cannot_outlive_shared_session(string method, bool browser, bool sessionValid)
+        {
+            var config = Mock.Of<IConfigFileProvider>(x => x.AuthenticationMethod == NzbDrone.Core.Authentication.AuthenticationType.BlahaSession && x.ApiKey == "machine-key");
+            var context = new DefaultHttpContext { RequestServices = Mock.Of<IServiceProvider>() };
+            var req = context.Request;
+            req.Method = method == "WS" ? "GET" : method;
+            req.Host = new HostString("sonarr.blaha.io");
+            req.Path = method == "WS" ? "/signalr/messages" : "/api/v3/command";
+            req.Headers["X-Api-Key"] = "machine-key";
+            if (method == "WS")
+            {
+                req.Headers.Remove("X-Api-Key");
+                req.QueryString = new QueryString("?access_token=machine-key");
+                req.Headers["Upgrade"] = "websocket";
+            }
+
+            if (browser)
+            {
+                req.Headers["Sec-Fetch-Site"] = "same-origin";
+                if (method != "GET")
+                {
+                    req.Headers["Origin"] = "https://sonarr.blaha.io";
+                }
+            }
+
+            if (!browser)
+            {
+                req.Headers["Cookie"] = "client_state=fixture";
+            }
+
+            var scheme = method == "WS" ? "SignalR" : "API";
+            var keyOptions = new ApiKeyAuthenticationOptions { HeaderName = "X-Api-Key", QueryName = method == "WS" ? "access_token" : "apikey" };
+            var keyMonitor = Mock.Of<IOptionsMonitor<ApiKeyAuthenticationOptions>>(x => x.Get(scheme) == keyOptions);
+            var keyHandler = new ApiKeyAuthenticationHandler(keyMonitor, NullLoggerFactory.Instance, UrlEncoder.Default, new SystemClock(), config);
+            await keyHandler.InitializeAsync(new AuthenticationScheme(scheme, null, typeof(ApiKeyAuthenticationHandler)), context);
+            Assert.That((await keyHandler.AuthenticateAsync()).Succeeded, Is.EqualTo(!browser));
+
+            var options = Mock.Of<IOptionsMonitor<AuthenticationSchemeOptions>>(x => x.Get("BlahaSession") == new AuthenticationSchemeOptions());
+            var session = new Authority(options, config) { Answer = sessionValid };
+            await session.InitializeAsync(new AuthenticationScheme("BlahaSession", null, typeof(Authority)), context);
+            Assert.That((await session.AuthenticateAsync()).Succeeded, Is.EqualTo(browser && sessionValid));
+        }
+
         [TestCase(false, 302)]
         [TestCase(null, 503)]
         public async Task Html_challenge_preserves_title_and_distinguishes_verifier_outage(bool? answer, int status)
