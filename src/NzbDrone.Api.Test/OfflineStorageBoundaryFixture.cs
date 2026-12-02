@@ -112,6 +112,7 @@ namespace NzbDrone.Api.Test
         public void Unrelated_release_is_admitted_and_ambiguous_members_refuse()
         {
             Assert.That(_holds.Apply(Id, _arm), Is.True);
+            Assert.Throws<InvalidOperationException>(() => _holds.Admit(new[] { OfflineStorageHolds.Item(new Series { Id = 15 }, null) }));
             var remote = new RemoteEpisode
             {
                 Series = new Series { Id = 15, TvdbId = 1235 },

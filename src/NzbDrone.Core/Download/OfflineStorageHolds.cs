@@ -42,7 +42,7 @@ namespace NzbDrone.Core.Download
 
         public static OfflineItem Item(Series series, Episode episode)
         {
-            if (series != null && episode != null && episode.SeriesId != series.Id)
+            if (series != null && (series.TvdbId <= 0 || (episode != null && episode.SeriesId != series.Id)))
             {
                 return new OfflineItem(0, null, null, null);
             }
