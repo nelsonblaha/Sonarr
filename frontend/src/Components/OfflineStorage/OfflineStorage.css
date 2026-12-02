@@ -1,0 +1,22 @@
+.panel {
+  padding: 12px 0;
+}
+
+.rows {
+  padding: 0;
+  list-style: none;
+
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    margin: 12px 0;
+  }
+}
+
+.review {
+  padding: 16px;
+  border: 1px solid #888;
+  border-radius: 4px;
+}
