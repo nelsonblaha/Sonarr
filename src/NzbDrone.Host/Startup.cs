@@ -179,11 +179,12 @@ namespace NzbDrone.Host
                 options.AddPolicy("SignalR", policy =>
                 {
                     policy.AuthenticationSchemes.Add("SignalR");
+                    policy.AuthenticationSchemes.Add("BlahaSession");
                     policy.RequireAuthenticatedUser();
                 });
 
                 // Require auth on everything except those marked [AllowAnonymous]
-                options.FallbackPolicy = new AuthorizationPolicyBuilder("API")
+                options.FallbackPolicy = new AuthorizationPolicyBuilder("API", "BlahaSession")
                 .RequireAuthenticatedUser()
                 .Build();
             });
@@ -278,7 +279,7 @@ namespace NzbDrone.Host
 
             app.UseEndpoints(x =>
             {
-                x.MapHub<MessageHub>("/signalr/messages").RequireAuthorization("SignalR");
+                x.MapHub<MessageHub>("/signalr/messages", options => options.CloseOnAuthenticationExpiration = true).RequireAuthorization("SignalR");
                 x.MapControllers();
             });
         }

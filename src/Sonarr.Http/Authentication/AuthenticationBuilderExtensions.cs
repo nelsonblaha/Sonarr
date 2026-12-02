@@ -52,6 +52,7 @@ namespace Sonarr.Http.Authentication
                 });
 
             return services.AddAuthentication()
+                .AddScheme<AuthenticationSchemeOptions, BlahaSessionHandler>(nameof(AuthenticationType.BlahaSession), _ => { })
                 .AddNone(AuthenticationType.None.ToString())
                 .AddExternal(AuthenticationType.External.ToString())
                 .AddBasic(AuthenticationType.Basic.ToString())

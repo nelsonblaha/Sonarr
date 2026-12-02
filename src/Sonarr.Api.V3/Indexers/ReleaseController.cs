@@ -37,19 +37,23 @@ namespace Sonarr.Api.V3.Indexers
 
         private readonly ICached<RemoteEpisode> _remoteEpisodeCache;
 
-        public ReleaseController(IFetchAndParseRss rssFetcherAndParser,
-                             ISearchForReleases releaseSearchService,
-                             IMakeDownloadDecision downloadDecisionMaker,
-                             IPrioritizeDownloadDecision prioritizeDownloadDecision,
-                             IDownloadService downloadService,
-                             ISeriesService seriesService,
-                             IEpisodeService episodeService,
-                             IParsingService parsingService,
-                             ICacheManager cacheManager,
-                             IQualityProfileService qualityProfileService,
-                             Logger logger)
+        private readonly OfflineStorageHolds _offlineHolds;
+
+        public ReleaseController(OfflineStorageHolds offlineHolds,
+                                 IFetchAndParseRss rssFetcherAndParser,
+                                 ISearchForReleases releaseSearchService,
+                                 IMakeDownloadDecision downloadDecisionMaker,
+                                 IPrioritizeDownloadDecision prioritizeDownloadDecision,
+                                 IDownloadService downloadService,
+                                 ISeriesService seriesService,
+                                 IEpisodeService episodeService,
+                                 IParsingService parsingService,
+                                 ICacheManager cacheManager,
+                                 IQualityProfileService qualityProfileService,
+                                 Logger logger)
             : base(qualityProfileService)
         {
+            _offlineHolds = offlineHolds;
             _rssFetcherAndParser = rssFetcherAndParser;
             _releaseSearchService = releaseSearchService;
             _downloadDecisionMaker = downloadDecisionMaker;
@@ -78,6 +82,10 @@ namespace Sonarr.Api.V3.Indexers
 
                 throw new NzbDroneClientException(HttpStatusCode.NotFound, "Couldn't find requested release in cache, try searching again");
             }
+
+            // Preserve the original parser coverage before any caller-supplied overrides.
+            using var originalLease = _offlineHolds.Admit(OfflineStorageHolds.Members(remoteEpisode));
+            remoteEpisode = remoteEpisode.CopyForGrab();
 
             try
             {

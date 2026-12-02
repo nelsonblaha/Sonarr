@@ -31,7 +31,10 @@ namespace NzbDrone.Core.Download
         private readonly ISeedConfigProvider _seedConfigProvider;
         private readonly Logger _logger;
 
-        public DownloadService(IProvideDownloadClient downloadClientProvider,
+        private readonly NzbDrone.Core.Download.OfflineStorageHolds _offlineHolds;
+
+        public DownloadService(NzbDrone.Core.Download.OfflineStorageHolds offlineHolds,
+                               IProvideDownloadClient downloadClientProvider,
                                IDownloadClientStatusService downloadClientStatusService,
                                IIndexerFactory indexerFactory,
                                IIndexerStatusService indexerStatusService,
@@ -40,6 +43,7 @@ namespace NzbDrone.Core.Download
                                ISeedConfigProvider seedConfigProvider,
                                Logger logger)
         {
+            _offlineHolds = offlineHolds;
             _downloadClientProvider = downloadClientProvider;
             _downloadClientStatusService = downloadClientStatusService;
             _indexerFactory = indexerFactory;
@@ -92,6 +96,7 @@ namespace NzbDrone.Core.Download
                 indexer = _indexerFactory.GetInstance(_indexerFactory.Get(remoteEpisode.Release.IndexerId));
             }
 
+            using var offlineLease = _offlineHolds.Admit(OfflineStorageHolds.Members(remoteEpisode));
             string downloadClientId;
             try
             {

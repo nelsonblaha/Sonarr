@@ -38,6 +38,8 @@ namespace NzbDrone.Core.Parser.Model
             return Episodes.Any(e => e.AirDateUtc >= DateTime.UtcNow.Date.AddDays(-14));
         }
 
+        public RemoteEpisode CopyForGrab() => (RemoteEpisode)MemberwiseClone();
+
         public override string ToString()
         {
             return Release.Title;

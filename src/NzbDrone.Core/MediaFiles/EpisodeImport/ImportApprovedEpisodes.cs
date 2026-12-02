@@ -34,7 +34,10 @@ namespace NzbDrone.Core.MediaFiles.EpisodeImport
         private readonly IManageCommandQueue _commandQueueManager;
         private readonly Logger _logger;
 
-        public ImportApprovedEpisodes(IUpgradeMediaFiles episodeFileUpgrader,
+        private readonly NzbDrone.Core.Download.OfflineStorageHolds _offlineHolds;
+
+        public ImportApprovedEpisodes(NzbDrone.Core.Download.OfflineStorageHolds offlineHolds,
+                                      IUpgradeMediaFiles episodeFileUpgrader,
                                       IMediaFileService mediaFileService,
                                       IExtraService extraService,
                                       IExistingExtraFiles existingExtraFiles,
@@ -44,6 +47,7 @@ namespace NzbDrone.Core.MediaFiles.EpisodeImport
                                       IManageCommandQueue commandQueueManager,
                                       Logger logger)
         {
+            _offlineHolds = offlineHolds;
             _episodeFileUpgrader = episodeFileUpgrader;
             _mediaFileService = mediaFileService;
             _extraService = extraService;
@@ -57,6 +61,8 @@ namespace NzbDrone.Core.MediaFiles.EpisodeImport
 
         public List<ImportResult> Import(List<ImportDecision> decisions, bool newDownload, DownloadClientItem downloadClientItem = null, ImportMode importMode = ImportMode.Auto)
         {
+            using var offlineLease = _offlineHolds.Admit(decisions.Where(d => d.Approved).SelectMany(d => d.LocalEpisode.Episodes.DefaultIfEmpty().Select(e => OfflineStorageHolds.Item(d.LocalEpisode.Series, e))), importing: true);
+
             var qualifiedImports = decisions
                 .Where(decision => decision.Approved)
                 .GroupBy(decision => decision.LocalEpisode.Series.Id)

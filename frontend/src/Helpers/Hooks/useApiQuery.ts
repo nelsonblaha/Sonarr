@@ -32,7 +32,7 @@ function useApiQuery<T>(options: QueryOptions) {
       url: getUrl(url),
       headers: {
         ...headers,
-        'X-Api-Key': window.Sonarr.apiKey,
+        ...(window.Sonarr.apiKey ? { 'X-Api-Key': window.Sonarr.apiKey } : {}),
       },
     };
   }, [url, headers]);
@@ -43,6 +43,10 @@ function useApiQuery<T>(options: QueryOptions) {
       const result = await fetch(final.url, {
         headers: final.headers,
       });
+
+      if (result.status === 401 && result.headers.get('X-Blaha-Session') === 'required') {
+        window.location.reload();
+      }
 
       if (!result.ok) {
         throw new Error('Failed to fetch');

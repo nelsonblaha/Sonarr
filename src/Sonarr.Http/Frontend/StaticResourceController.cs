@@ -17,11 +17,14 @@ namespace Sonarr.Http.Frontend
     {
         private readonly IEnumerable<IMapHttpRequestsToDisk> _requestMappers;
         private readonly Logger _logger;
+        private readonly NzbDrone.Core.Configuration.IConfigFileProvider _config;
         private static readonly Regex InvalidPathRegex = new (@"([\/\\]|%2f|%5c)\.\.|\.\.([\/\\]|%2f|%5c)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-        public StaticResourceController(IEnumerable<IMapHttpRequestsToDisk> requestMappers,
+        public StaticResourceController(NzbDrone.Core.Configuration.IConfigFileProvider config,
+            IEnumerable<IMapHttpRequestsToDisk> requestMappers,
             Logger logger)
         {
+            _config = config;
             _requestMappers = requestMappers;
             _logger = logger;
         }
@@ -30,6 +33,12 @@ namespace Sonarr.Http.Frontend
         [HttpGet("login")]
         public async Task<IActionResult> LoginPage()
         {
+            if (_config.AuthenticationMethod == NzbDrone.Core.Authentication.AuthenticationType.BlahaSession)
+            {
+                Response.Headers["Cache-Control"] = "no-store";
+                return Redirect("https://blaha.io/auth/sonarr?return_path=%2F");
+            }
+
             return await MapResource("login");
         }
 

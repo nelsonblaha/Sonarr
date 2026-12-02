@@ -13,7 +13,9 @@ function addRootUrl(ajaxOptions) {
 
 function addApiKey(ajaxOptions) {
   ajaxOptions.headers = ajaxOptions.headers || {};
-  ajaxOptions.headers['X-Api-Key'] = window.Sonarr.apiKey;
+  if (window.Sonarr.apiKey) {
+    ajaxOptions.headers['X-Api-Key'] = window.Sonarr.apiKey;
+  }
 }
 
 function addContentType(ajaxOptions) {
@@ -49,6 +51,9 @@ export default function createAjaxRequest(originalAjaxOptions) {
     xhr: () => requestXHR,
     ...ajaxOptions
   }).then(null, (xhr, textStatus, errorThrown) => {
+    if (xhr.status === 401 && xhr.getResponseHeader('X-Blaha-Session') === 'required') {
+      window.location.reload();
+    }
     xhr.aborted = aborted;
 
     return $.Deferred().reject(xhr, textStatus, errorThrown).promise();

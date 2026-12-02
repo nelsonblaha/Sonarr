@@ -26,6 +26,11 @@ namespace Sonarr.Http.Authentication
         [HttpPost("login")]
         public async Task<IActionResult> Login([FromForm] LoginResource resource, [FromQuery] string returnUrl = null)
         {
+            if (_configFileProvider.AuthenticationMethod == AuthenticationType.BlahaSession)
+            {
+                return Unauthorized();
+            }
+
             var user = _authService.Login(HttpContext.Request, resource.Username, resource.Password);
 
             if (user == null)
@@ -60,9 +65,34 @@ namespace Sonarr.Http.Authentication
             return Redirect(_configFileProvider.UrlBase + returnUrl);
         }
 
+        [HttpPost("logout")]
+        public async Task<IActionResult> LogoutHomepage()
+        {
+            if (_configFileProvider.AuthenticationMethod != AuthenticationType.BlahaSession ||
+                Request.Headers["Origin"].ToString() != BlahaSessionHandler.Origin ||
+                !string.Equals(Request.Host.Value, "sonarr.blaha.io", System.StringComparison.OrdinalIgnoreCase))
+            {
+                return StatusCode(403);
+            }
+
+            if (!await BlahaSessionHandler.Logout(Request.Cookies["admin_token"], HttpContext.RequestAborted))
+            {
+                return StatusCode(503);
+            }
+
+            Response.Cookies.Delete("admin_token", new Microsoft.AspNetCore.Http.CookieOptions { Domain = ".blaha.io", Path = "/", Secure = true, HttpOnly = true });
+            return Redirect("https://blaha.io/");
+        }
+
         [HttpGet("logout")]
         public async Task<IActionResult> Logout()
         {
+            if (_configFileProvider.AuthenticationMethod == AuthenticationType.BlahaSession)
+            {
+                Response.Headers["Cache-Control"] = "no-store";
+                return Content("<form method='post'><button>Sign out of blaha.io</button></form>", "text/html");
+            }
+
             _authService.Logout(HttpContext);
             await HttpContext.SignOutAsync(AuthenticationType.Forms.ToString());
             return Redirect(_configFileProvider.UrlBase + "/");

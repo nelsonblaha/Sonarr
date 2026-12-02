@@ -20,6 +20,11 @@ export const authenticationMethodOptions = [
     isDisabled: true
   },
   {
+    key: 'blahaSession',
+    value: 'blaha.io administrator session',
+    isHidden: true
+  },
+  {
     key: 'external',
     get value() {
       return translate('External');

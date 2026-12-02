@@ -51,8 +51,15 @@ namespace NzbDrone.Core.Tv
         private readonly ICached<HashSet<int>> _cache;
         private readonly Logger _logger;
 
-        public EpisodeService(IEpisodeRepository episodeRepository, IConfigService configService, ICacheManager cacheManager, Logger logger)
+        private readonly NzbDrone.Core.Download.OfflineStorageHolds _offlineHolds;
+
+        public EpisodeService(NzbDrone.Core.Download.OfflineStorageHolds offlineHolds,
+                              IEpisodeRepository episodeRepository,
+                              IConfigService configService,
+                              ICacheManager cacheManager,
+                              Logger logger)
         {
+            _offlineHolds = offlineHolds;
             _episodeRepository = episodeRepository;
             _configService = configService;
             _cache = cacheManager.GetCache<HashSet<int>>(GetType());
@@ -260,7 +267,8 @@ namespace NzbDrone.Core.Tv
             {
                 _logger.Debug("Detaching episode {0} from file.", episode.Id);
 
-                var unmonitorEpisodes = _configService.AutoUnmonitorPreviouslyDownloadedEpisodes;
+                var unmonitorEpisodes = _configService.AutoUnmonitorPreviouslyDownloadedEpisodes &&
+                    !_offlineHolds.Covered(NzbDrone.Core.Download.OfflineStorageHolds.Item(null, episode));
 
                 var unmonitorForReason = message.Reason != DeleteMediaFileReason.Upgrade &&
                                          message.Reason != DeleteMediaFileReason.ManualOverride &&
@@ -315,7 +323,8 @@ namespace NzbDrone.Core.Tv
 
                 if (ids?.Any() == true)
                 {
-                    _episodeRepository.SetMonitored(ids, false);
+                    var onlineIds = GetEpisodes(ids).Where(e => !_offlineHolds.Covered(NzbDrone.Core.Download.OfflineStorageHolds.Item(message.Series, e))).Select(e => e.Id).ToList();
+                    _episodeRepository.SetMonitored(onlineIds, false);
                 }
 
                 _cache.Remove(message.Series.Id.ToString());

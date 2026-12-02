@@ -16,9 +16,7 @@ namespace Sonarr.Http.Frontend
         private readonly IConfigFileProvider _configFileProvider;
         private readonly IAnalyticsService _analyticsService;
 
-        private static string _apiKey;
         private static string _urlBase;
-        private string _generatedContent;
 
         public InitializeJsonController(IConfigFileProvider configFileProvider,
                                       IAnalyticsService analyticsService)
@@ -26,27 +24,25 @@ namespace Sonarr.Http.Frontend
             _configFileProvider = configFileProvider;
             _analyticsService = analyticsService;
 
-            _apiKey = configFileProvider.ApiKey;
             _urlBase = configFileProvider.UrlBase;
         }
 
         [HttpGet("/initialize.json")]
         public IActionResult Index()
         {
+            Response.Headers["Cache-Control"] = "no-store";
             return Content(GetContent(), "application/json");
         }
 
         private string GetContent()
         {
-            if (RuntimeInfo.IsProduction && _generatedContent != null)
-            {
-                return _generatedContent;
-            }
+            var apiKey = _configFileProvider.AuthenticationMethod == NzbDrone.Core.Authentication.AuthenticationType.BlahaSession
+                ? string.Empty : _configFileProvider.ApiKey;
 
             var builder = new StringBuilder();
             builder.AppendLine("{");
             builder.AppendLine($"  \"apiRoot\": \"{_urlBase}/api/v3\",");
-            builder.AppendLine($"  \"apiKey\": \"{_apiKey}\",");
+            builder.AppendLine($"  \"apiKey\": \"{apiKey}\",");
             builder.AppendLine($"  \"release\": \"{BuildInfo.Release}\",");
             builder.AppendLine($"  \"version\": \"{BuildInfo.Version.ToString()}\",");
             builder.AppendLine($"  \"instanceName\": \"{_configFileProvider.InstanceName.ToString()}\",");
@@ -58,9 +54,7 @@ namespace Sonarr.Http.Frontend
             builder.AppendLine($"  \"isProduction\": {RuntimeInfo.IsProduction.ToString().ToLowerInvariant()}");
             builder.AppendLine("}");
 
-            _generatedContent = builder.ToString();
-
-            return _generatedContent;
+            return builder.ToString();
         }
     }
 }

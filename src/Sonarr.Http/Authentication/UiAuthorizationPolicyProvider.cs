@@ -28,6 +28,11 @@ namespace NzbDrone.Http.Authentication
         {
             if (policyName.Equals(POLICY_NAME, StringComparison.OrdinalIgnoreCase))
             {
+                if (_config.AuthenticationMethod == NzbDrone.Core.Authentication.AuthenticationType.BlahaSession)
+                {
+                    return Task.FromResult(new AuthorizationPolicyBuilder("BlahaSession").RequireAuthenticatedUser().Build());
+                }
+
                 var policy = new AuthorizationPolicyBuilder(_config.AuthenticationMethod.ToString())
                     .AddRequirements(new BypassableDenyAnonymousAuthorizationRequirement());
 
