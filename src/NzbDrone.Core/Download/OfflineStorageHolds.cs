@@ -26,7 +26,6 @@ namespace NzbDrone.Core.Download
         public int? Episode { get; }
     }
 
-
     public class OfflineStorageHolds
     {
         private const string Key = "offline_storage_holds_v1";
