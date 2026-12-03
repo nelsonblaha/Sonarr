@@ -117,11 +117,13 @@ function where(place: Place, queued: boolean) {
     if (place.online === false) {
       return `Moved to ${disk} · not on Plex`;
     }
+    // Only a current catalog can say the item is still there.
+    const still = place.online === true ? ' · still on Plex' : '';
     if (place.removal === 'absent') {
-      return `Copied to ${disk} · still on Plex · removal is not installed yet`;
+      return `Copied to ${disk}${still} · removal is not installed yet`;
     }
     if (place.removal === 'off') {
-      return `Copied to ${disk} · still on Plex · removal is switched off`;
+      return `Copied to ${disk}${still} · removal is switched off`;
     }
     return place.wait
       ? `Copied to ${disk} · removal from Plex is waiting · ${place.wait}`
