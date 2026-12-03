@@ -34,6 +34,8 @@ type Place = {
   verified_at: number | null;
   reason: string;
   target: Target | null;
+  removal?: 'absent' | 'off' | 'on';
+  wait?: string;
 };
 type Selection = {
   operation: 'location' | 'restore';
@@ -112,8 +114,17 @@ function where(place: Place, queued: boolean) {
     if (!disk) {
       return 'Move requested · waiting to be copied';
     }
-    return place.online === false
-      ? `Moved to ${disk} · not on Plex`
+    if (place.online === false) {
+      return `Moved to ${disk} · not on Plex`;
+    }
+    if (place.removal === 'absent') {
+      return `Copied to ${disk} · still on Plex · removal is not installed yet`;
+    }
+    if (place.removal === 'off') {
+      return `Copied to ${disk} · still on Plex · removal is switched off`;
+    }
+    return place.wait
+      ? `Copied to ${disk} · removal from Plex is waiting · ${place.wait}`
       : `Copied to ${disk} · waiting to be removed from Plex`;
   }
   if (disk) {
@@ -138,7 +149,7 @@ const questions: Record<Target, (name: string) => string> = {
 const effects: Record<Target, string> = {
   both: 'Nothing is removed from Plex. This is marked as an extra copy, never as a move.',
   disks:
-    'It is copied and verified first. Removing it from Plex is not switched on yet, so until then it stays on Plex and shows as copied, waiting to be removed.',
+    'It is copied and verified first. It is deleted from Plex storage only when removal is installed and switched on at backups.blaha.io; until then it stays on Plex and shows as copied.',
   plex: 'Copies still waiting in the queue are cancelled. A copy already on a disk stays there.',
 };
 
