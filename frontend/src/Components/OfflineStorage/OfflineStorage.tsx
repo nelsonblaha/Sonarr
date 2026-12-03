@@ -24,12 +24,25 @@ type Receipt = {
   bytes: number;
   verified_at: number;
 };
+type Target = 'plex' | 'both' | 'disks';
+type Place = {
+  id: string;
+  unit: Unit;
+  bytes: number;
+  online: boolean | null;
+  disks: string[];
+  verified_at: number | null;
+  reason: string;
+  target: Target | null;
+};
 type Selection = {
-  operation: 'archive' | 'archive-series' | 'restore';
+  operation: 'location' | 'restore';
   id: string;
   label: string;
   itemIds?: string[];
   excluded?: string[];
+  target?: Target;
+  scope?: 'unit' | 'title';
 };
 type Job = {
   request_id: string;
@@ -49,6 +62,8 @@ type View = {
   schema: string;
   source: { app: string; id: number; external_id: string };
   revision: string;
+  locations_revision: string;
+  location_items: Place[];
   csrf_token: string;
   catalog_stale: boolean;
   ready: boolean;
@@ -71,6 +86,61 @@ function size(bytes: number) {
     ? `${(bytes / 1024 ** 3).toFixed(1)} GiB`
     : `${Math.ceil(bytes / 1024 ** 2)} MiB`;
 }
+
+const choices: Record<Target, string> = {
+  plex: 'Plex only',
+  both: 'Plex + extra copy on a disk',
+  disks: 'Move to a disk (frees Plex space)',
+};
+
+// Two different marks with two different statuses: an extra copy never leaves
+// Plex; a move is meant to. "Moved" is only said once Plex no longer has it.
+function where(place: Place, queued: boolean) {
+  const disk = place.disks.join(', ');
+  let plex = '';
+  if (place.online !== null) {
+    plex = place.online ? ' · also on Plex' : ' · not on Plex';
+  }
+  if (place.target === 'both') {
+    return disk
+      ? `Extra copy on ${disk}${
+          place.online === false ? ' · Plex copy is missing' : plex
+        }`
+      : 'Extra copy requested · waiting to be copied';
+  }
+  if (place.target === 'disks') {
+    if (!disk) {
+      return 'Move requested · waiting to be copied';
+    }
+    return place.online === false
+      ? `Moved to ${disk} · not on Plex`
+      : `Copied to ${disk} · waiting to be removed from Plex`;
+  }
+  if (disk) {
+    return `Copy on ${disk}${plex}`;
+  }
+  if (queued) {
+    // Asked for with the older button, before the two marks existed.
+    return 'Copy to a disk is queued · not marked as extra copy or move';
+  }
+  return place.online === false
+    ? place.reason || 'Not complete on Plex'
+    : 'On Plex only';
+}
+
+const wholes: Record<string, string> = { sonarr: 'show', lidarr: 'artist' };
+const questions: Record<Target, (name: string) => string> = {
+  both: (name) =>
+    `Keep ${name} on Plex and add an extra copy on a storage disk?`,
+  disks: (name) => `Move ${name} to a storage disk?`,
+  plex: (name) => `Keep ${name} on Plex only?`,
+};
+const effects: Record<Target, string> = {
+  both: 'Nothing is removed from Plex. This is marked as an extra copy, never as a move.',
+  disks:
+    'It is copied and verified first. Removing it from Plex is not switched on yet, so until then it stays on Plex and shows as copied, waiting to be removed.',
+  plex: 'Copies still waiting in the queue are cancelled. A copy already on a disk stays there.',
+};
 
 function StoragePanel({ app, itemId, externalId }: Props) {
   const [view, setView] = useState<View | null>(null);
@@ -106,7 +176,10 @@ function StoragePanel({ app, itemId, externalId }: Props) {
                 ? {
                     'Content-Type': 'application/json',
                     'X-CSRF-Token': current.csrf_token,
-                    'If-Match': current.revision,
+                    'If-Match':
+                      operation === 'location'
+                        ? current.locations_revision
+                        : current.revision,
                   }
                 : {},
             body: operation ? JSON.stringify(body) : undefined,
@@ -137,6 +210,8 @@ function StoragePanel({ app, itemId, externalId }: Props) {
           data.source?.id !== itemId ||
           data.source?.external_id !== externalId ||
           !Array.isArray(data.items) ||
+          !Array.isArray(data.location_items) ||
+          typeof data.locations_revision !== 'string' ||
           !Array.isArray(data.receipts) ||
           !Array.isArray(data.requests) ||
           !Array.isArray(data.jobs)
@@ -202,28 +277,63 @@ function StoragePanel({ app, itemId, externalId }: Props) {
       (row) => !terminal.has(jobs.get(row.request_id)?.state || 'queued')
     ) || [];
   const disabled = busy || !!error;
-  const showItems = view?.items.filter((item) => item.available) || [];
-  const selectionValid =
-    !selection ||
-    (selection.operation === 'archive-series'
-      ? !view?.catalog_stale && showItems.length === selection.itemIds?.length &&
-        showItems.every((item) => selection.itemIds?.includes(item.id))
-      : selection.operation === 'archive'
-      ? !view?.catalog_stale &&
-        view?.items.some((item) => item.id === selection.id && item.available)
-      : view?.receipts.some((receipt) => receipt.receipt_id === selection.id));
+  const places = view?.location_items || [];
+  const eligible = places.filter(
+    (place) => place.online === true || place.disks.length > 0
+  );
+  const whole = wholes[app] || '';
+  let selectionValid = true;
+  if (selection?.operation === 'location') {
+    const ids = selection.itemIds || [];
+    selectionValid =
+      ids.length > 0 &&
+      ids.every((id) => eligible.some((place) => place.id === id)) &&
+      (selection.scope === 'unit' ||
+        (view?.catalog_stale === false && eligible.length === ids.length));
+  } else if (selection) {
+    selectionValid = !!view?.receipts.some(
+      (receipt) => receipt.receipt_id === selection.id
+    );
+  }
 
-  const chooseSeries = useCallback(() => {
-    if (view && app === 'sonarr') {
-      const selected = view.items.filter((item) => item.available);
-      setMutationError('');
-      setSelection({ operation: 'archive-series', id: 'series',
-        label: `${selected.length} complete seasons (${size(selected.reduce((sum, i) => sum + i.bytes, 0))})`,
-        itemIds: selected.map((item) => item.id),
-        excluded: view.items.filter((item) => !item.available).map((item) => label(item.unit)),
-      });
-    }
-  }, [view, app]);
+  const chooseLocation = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      const target = event.currentTarget.value as Target;
+      const id = event.currentTarget.dataset.item || '';
+      if (!view || !(target in choices)) {
+        return;
+      }
+      const all = view.location_items;
+      const rows = all.filter(
+        (place) =>
+          (id === 'title' || place.id === id) &&
+          (place.online === true || place.disks.length > 0)
+      );
+      if (rows.length) {
+        setMutationError('');
+        setSelection({
+          operation: 'location',
+          id,
+          target,
+          scope: id === 'title' ? 'title' : 'unit',
+          itemIds: rows.map((place) => place.id),
+          label:
+            id === 'title'
+              ? `this ${wholes[app] || 'title'} (${rows.length} of ${
+                  all.length
+                }, ${size(rows.reduce((sum, place) => sum + place.bytes, 0))})`
+              : label(rows[0].unit),
+          excluded:
+            id === 'title'
+              ? all
+                  .filter((place) => !rows.includes(place))
+                  .map((place) => label(place.unit))
+              : [],
+        });
+      }
+    },
+    [view, app]
+  );
 
   const refresh = useCallback(() => {
     setMutationError('');
@@ -233,21 +343,6 @@ function StoragePanel({ app, itemId, externalId }: Props) {
   const back = useCallback(() => {
     setSelection(null);
   }, []);
-  const chooseArchive = useCallback(
-    (event: React.SyntheticEvent) => {
-      const id = (event.currentTarget as HTMLElement).dataset.item;
-      const selected = view?.items.find((item) => item.id === id);
-      if (selected) {
-        setMutationError('');
-        setSelection({
-          operation: 'archive',
-          id: selected.id,
-          label: label(selected.unit),
-        });
-      }
-    },
-    [view]
-  );
   const chooseRestore = useCallback(
     (event: React.SyntheticEvent) => {
       const id = (event.currentTarget as HTMLElement).dataset.receipt;
@@ -278,10 +373,12 @@ function StoragePanel({ app, itemId, externalId }: Props) {
     if (selection && selectionValid) {
       send(
         selection.operation,
-        selection.operation === 'archive-series'
-          ? { item_ids: selection.itemIds }
-          : selection.operation === 'archive'
-          ? { item_id: selection.id }
+        selection.operation === 'location'
+          ? {
+              target: selection.target,
+              item_ids: selection.itemIds,
+              scope: selection.scope,
+            }
           : { receipt_id: selection.id }
       );
     }
@@ -291,8 +388,9 @@ function StoragePanel({ app, itemId, externalId }: Props) {
     <FieldSet legend="Offline disk storage">
       <div className={styles.panel}>
         <p>
-          Store a verified copy on a backup disk, or bring a stored copy back to
-          Plex storage.
+          Choose where this is kept. An extra copy stays on Plex and is also put
+          on a storage disk, for things that are hard to replace. A move goes to
+          a storage disk to free Plex space.
         </p>
         <Button isDisabled={busy} onPress={refresh}>
           Refresh storage status
@@ -332,41 +430,56 @@ function StoragePanel({ app, itemId, externalId }: Props) {
                   'No complete online unit is currently available to store.'}
               </p>
             ) : null}
-            {app === 'sonarr' && view.items.length > 0 ? (
-              <div>
-                <Button isDisabled={disabled || view.catalog_stale || showItems.length === 0}
-                  onPress={chooseSeries}>
-                  Store entire show on disk
-                </Button>
-                <p>{showItems.length} complete seasons available · {size(showItems.reduce((sum, i) => sum + i.bytes, 0))}</p>
-                {view.items.some((item) => !item.available) ? (
-                  <p>Incomplete seasons and specials are listed below and will be excluded from this copy.</p>
-                ) : null}
-              </div>
+            {whole && eligible.length > 0 ? (
+              <p>
+                <label>
+                  Entire {whole}{' '}
+                  <select
+                    aria-label={`Entire ${whole} storage choice`}
+                    data-item="title"
+                    value=""
+                    disabled={disabled || view.catalog_stale}
+                    onChange={chooseLocation}
+                  >
+                    <option value="">Choose for all {eligible.length}…</option>
+                    <option value="plex">{choices.plex}</option>
+                    <option value="both">{choices.both}</option>
+                    <option value="disks">{choices.disks}</option>
+                  </select>
+                </label>
+              </p>
             ) : null}
             <ul className={styles.rows}>
-              {view.items.map((item) => (
-                <li key={item.id}>
+              {places.map((place) => (
+                <li key={place.id}>
                   <span>
-                    {label(item.unit)} · {size(item.bytes)}
+                    {label(place.unit)} · {size(place.bytes)}
                   </span>
-                  <Button
-                    isDisabled={
+                  <select
+                    aria-label={`${label(place.unit)} storage choice`}
+                    data-item={place.id}
+                    value={place.target || 'plex'}
+                    disabled={
                       disabled ||
-                      view.catalog_stale ||
-                      !item.available ||
-                      pending.some(
-                        (q) =>
-                          q.operation === 'archive' &&
-                          label(q.unit) === label(item.unit)
-                      )
+                      !(place.online === true || place.disks.length > 0)
                     }
-                    data-item={item.id}
-                    onPress={chooseArchive}
+                    onChange={chooseLocation}
                   >
-                    Store on a disk
-                  </Button>
-                  {!item.available ? <span>{item.reason}</span> : null}
+                    <option value="plex">{choices.plex}</option>
+                    <option value="both">{choices.both}</option>
+                    <option value="disks">{choices.disks}</option>
+                  </select>
+                  <span data-status={place.target || 'none'}>
+                    {where(
+                      place,
+                      pending.some(
+                        (row) =>
+                          row.operation === 'archive' &&
+                          !row.cancel_requested &&
+                          label(row.unit) === label(place.unit)
+                      )
+                    )}
+                  </span>
                 </li>
               ))}
             </ul>
@@ -397,16 +510,27 @@ function StoragePanel({ app, itemId, externalId }: Props) {
                   <li key={row.request_id}>
                     <span>
                       {label(row.unit)} ·{' '}
-                      {row.operation === 'archive' ? 'Store' : 'Restore'} ·{' '}
+                      {row.operation === 'archive' ? 'Copy to disk' : 'Restore'}{' '}
+                      ·{' '}
                       {row.cancel_requested
                         ? 'Cancellation requested'
                         : job?.reason ||
                           job?.stage ||
                           job?.state ||
                           'Queued behind higher-priority backups'}
-                      {job?.progress && job.progress.bytes_total > 0 ? (
-                        ` · ${job.progress.stage === 'readback' ? 'Verifying' : 'Copying'} ${Math.min(100, Math.floor(100 * job.progress.bytes_done / job.progress.bytes_total))}%`
-                      ) : null}
+                      {job?.progress && job.progress.bytes_total > 0
+                        ? ` · ${
+                            job.progress.stage === 'readback'
+                              ? 'Verifying'
+                              : 'Copying'
+                          } ${Math.min(
+                            100,
+                            Math.floor(
+                              (100 * job.progress.bytes_done) /
+                                job.progress.bytes_total
+                            )
+                          )}%`
+                        : null}
                     </span>
                     <Button
                       isDisabled={disabled || row.cancel_requested}
@@ -423,14 +547,22 @@ function StoragePanel({ app, itemId, externalId }: Props) {
               <div
                 className={styles.review}
                 role="group"
-                aria-label="Review storage request"
+                aria-label="Review storage choice"
               >
                 <p>
-                  {selection.operation !== 'restore'
-                    ? `Store ${selection.label} on an offline disk? The current online copy stays in place.`
+                  {selection.operation === 'location' && selection.target
+                    ? questions[selection.target](selection.label)
                     : `Restore ${selection.label}? Existing different files will be preserved.`}
                 </p>
-                {selection.excluded?.length ? <p>Excluded: {selection.excluded.join(', ')}. These are not complete online seasons.</p> : null}
+                {selection.operation === 'location' && selection.target ? (
+                  <p>{effects[selection.target]}</p>
+                ) : null}
+                {selection.excluded?.length ? (
+                  <p>
+                    Not included: {selection.excluded.join(', ')}. These are not
+                    complete on Plex.
+                  </p>
+                ) : null}
                 <p>
                   The faults dashboard will request any disk change that is
                   needed.
@@ -445,7 +577,7 @@ function StoragePanel({ app, itemId, externalId }: Props) {
                   onPress={confirm}
                 >
                   Confirm{' '}
-                  {selection.operation !== 'restore' ? 'storage' : 'restore'}
+                  {selection.operation === 'restore' ? 'restore' : 'choice'}
                 </Button>
                 <Button isDisabled={busy} onPress={back}>
                   Back
