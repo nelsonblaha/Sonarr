@@ -25,9 +25,11 @@ type Receipt = {
   verified_at: number;
 };
 type Selection = {
-  operation: 'archive' | 'restore';
+  operation: 'archive' | 'archive-series' | 'restore';
   id: string;
   label: string;
+  itemIds?: string[];
+  excluded?: string[];
 };
 type Job = {
   request_id: string;
@@ -35,6 +37,7 @@ type Job = {
   stage?: string;
   reason?: string;
   disk?: string;
+  progress?: { stage: string; bytes_done: number; bytes_total: number };
 };
 type Queue = {
   request_id: string;
@@ -199,12 +202,28 @@ function StoragePanel({ app, itemId, externalId }: Props) {
       (row) => !terminal.has(jobs.get(row.request_id)?.state || 'queued')
     ) || [];
   const disabled = busy || !!error;
+  const showItems = view?.items.filter((item) => item.available) || [];
   const selectionValid =
     !selection ||
-    (selection.operation === 'archive'
+    (selection.operation === 'archive-series'
+      ? !view?.catalog_stale && showItems.length === selection.itemIds?.length &&
+        showItems.every((item) => selection.itemIds?.includes(item.id))
+      : selection.operation === 'archive'
       ? !view?.catalog_stale &&
         view?.items.some((item) => item.id === selection.id && item.available)
       : view?.receipts.some((receipt) => receipt.receipt_id === selection.id));
+
+  const chooseSeries = useCallback(() => {
+    if (view && app === 'sonarr') {
+      const selected = view.items.filter((item) => item.available);
+      setMutationError('');
+      setSelection({ operation: 'archive-series', id: 'series',
+        label: `${selected.length} complete seasons (${size(selected.reduce((sum, i) => sum + i.bytes, 0))})`,
+        itemIds: selected.map((item) => item.id),
+        excluded: view.items.filter((item) => !item.available).map((item) => label(item.unit)),
+      });
+    }
+  }, [view, app]);
 
   const refresh = useCallback(() => {
     setMutationError('');
@@ -259,7 +278,9 @@ function StoragePanel({ app, itemId, externalId }: Props) {
     if (selection && selectionValid) {
       send(
         selection.operation,
-        selection.operation === 'archive'
+        selection.operation === 'archive-series'
+          ? { item_ids: selection.itemIds }
+          : selection.operation === 'archive'
           ? { item_id: selection.id }
           : { receipt_id: selection.id }
       );
@@ -310,6 +331,18 @@ function StoragePanel({ app, itemId, externalId }: Props) {
                 {view.source_status?.reason ||
                   'No complete online unit is currently available to store.'}
               </p>
+            ) : null}
+            {app === 'sonarr' && view.items.length > 0 ? (
+              <div>
+                <Button isDisabled={disabled || view.catalog_stale || showItems.length === 0}
+                  onPress={chooseSeries}>
+                  Store entire show on disk
+                </Button>
+                <p>{showItems.length} complete seasons available · {size(showItems.reduce((sum, i) => sum + i.bytes, 0))}</p>
+                {view.items.some((item) => !item.available) ? (
+                  <p>Incomplete seasons and specials are listed below and will be excluded from this copy.</p>
+                ) : null}
+              </div>
             ) : null}
             <ul className={styles.rows}>
               {view.items.map((item) => (
@@ -371,6 +404,9 @@ function StoragePanel({ app, itemId, externalId }: Props) {
                           job?.stage ||
                           job?.state ||
                           'Queued behind higher-priority backups'}
+                      {job?.progress && job.progress.bytes_total > 0 ? (
+                        ` · ${job.progress.stage === 'readback' ? 'Verifying' : 'Copying'} ${Math.min(100, Math.floor(100 * job.progress.bytes_done / job.progress.bytes_total))}%`
+                      ) : null}
                     </span>
                     <Button
                       isDisabled={disabled || row.cancel_requested}
@@ -390,10 +426,11 @@ function StoragePanel({ app, itemId, externalId }: Props) {
                 aria-label="Review storage request"
               >
                 <p>
-                  {selection.operation === 'archive'
+                  {selection.operation !== 'restore'
                     ? `Store ${selection.label} on an offline disk? The current online copy stays in place.`
                     : `Restore ${selection.label}? Existing different files will be preserved.`}
                 </p>
+                {selection.excluded?.length ? <p>Excluded: {selection.excluded.join(', ')}. These are not complete online seasons.</p> : null}
                 <p>
                   The faults dashboard will request any disk change that is
                   needed.
@@ -408,7 +445,7 @@ function StoragePanel({ app, itemId, externalId }: Props) {
                   onPress={confirm}
                 >
                   Confirm{' '}
-                  {selection.operation === 'archive' ? 'storage' : 'restore'}
+                  {selection.operation !== 'restore' ? 'storage' : 'restore'}
                 </Button>
                 <Button isDisabled={busy} onPress={back}>
                   Back
